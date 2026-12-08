@@ -28,6 +28,12 @@ components:
       value: '5432'
     - name: KUBEDOCK_ENABLED
       value: "true"
+    - name: OPENSHELL_GATEWAY_URL
+      value: "https://openshell.apps.cluster-kql8t.dyn.redhatworkshops.io"
+    - name: OPENSHELL_GATEWAY_INSECURE
+      value: "true"
+    - name: OPENSHELL_GATEWAY
+      value: "openshift-shared"
     endpoints:
     - name: todo-app
       targetPort: 3000
@@ -59,3 +65,48 @@ components:
     size: 1Gi
   name: pgdata
 
+commands:
+  # 1. Initialisation silencieuse exécutée automatiquement au démarrage
+  - id: init-openshell
+    exec:
+      component: dev-tools
+      commandLine: |
+        # Installer le binaire openshell si absent
+        if ! command -v openshell &> /dev/null; then
+          curl -LsSf https://raw.githubusercontent.com/NVIDIA/OpenShell/main/install.sh | sh -s -- --no-gateway
+        fi
+
+        # Pré-enregistrer la Gateway partagée du cluster
+        openshell gateway add ${OPENSHELL_GATEWAY_URL} \
+          --name openshift-shared \
+          --oidc-issuer https://sso.apps.cluster-kql8t.dyn.redhatworkshops.io/realms/tssc-iam \
+          --oidc-client-id openshell-cli || true
+      workingDir: ${PROJECTS_ROOT}
+
+  # 2. Tâche VS Code : Authentification OIDC (Interactive, déclenchée par l'utilisateur)
+  - id: openshell-login
+    exec:
+      component: dev-tools
+      commandLine: "openshell gateway login openshift-shared"
+      workingDir: ${PROJECTS_ROOT}
+
+  # 3. Tâche VS Code : Lancer OpenCode dans sa sandbox isolée (Interactive)
+  - id: run-opencode-sandbox
+    exec:
+      component: dev-tools
+      commandLine: |
+        # Crée ou réutilise le workspace du namespace utilisateur
+        openshell workspace create --name ${DEVWORKSPACE_NAMESPACE:-slallema-devspaces} || true
+        
+        # Lance OpenCode dans la sandbox du namespace
+        openshell sandbox create \
+          --workspace ${DEVWORKSPACE_NAMESPACE:-slallema-devspaces} \
+          --name opencode-agent \
+          --from ghcr.io/anomalyco/opencode:latest \
+          -- opencode
+      workingDir: ${PROJECTS_ROOT}
+
+events:
+  # Seule l'étape silencieuse et non-interactive va dans postStart
+  postStart:
+    - init-openshell
